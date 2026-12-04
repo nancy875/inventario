@@ -741,7 +741,7 @@ window.onerror = function(msg, src, line, col, err){
               <span style="font-size:12px">🚫 No deducible</span>
             </label>
           </div>
-          <div class="form-group"><label>Monto Dado ($)</label><input type="number" id="gasto-montoDado" placeholder="0.00"></div>
+          <div class="form-group"><label>Monto Dado ($)</label><input type="number" id="gasto-montoDado" placeholder="0.00"><div style="font-size:10.5px;color:var(--text3);margin-top:3px">¿Te dieron dinero por adelantado? Escribe aquí cuánto y deja las partidas vacías: se guarda como anticipo.</div></div>
           <div class="form-group" style="grid-column:span 2">
             <label style="display:flex;justify-content:space-between;align-items:center;gap:8px">
               <span>🧾 Detalle de gastos (partidas) *</span>
@@ -12577,6 +12577,7 @@ let gastosEditId = null;
 let gastosVistaActual = 'registro'; // 'registro' | 'cajas' | 'conciliacion'
 
 function renderGastos(){
+  if(typeof rb2Vista!=='undefined' && rb2Vista==='caja' && document.getElementById('rb2-content')){ try{ renderGastosCajas(); }catch(e){} }
   if(gastosVistaActual === 'registro') renderGastosRegistro();
   else if(gastosVistaActual === 'cajas') renderGastosCajas();
   else if(gastosVistaActual === 'conciliacion') renderGastosConciliacion();
@@ -12776,6 +12777,14 @@ function savePagoCaja(){
   showNotif('✓ Anticipo registrado para ' + persona, 'green');
 }
 
+function cajaNuevoGasto(el){
+  var p = el.getAttribute('data-persona');
+  openGastoModal(null, 'renderGastosCajas');
+  try{
+    var sel = document.getElementById('gasto-recibio');
+    if(sel && Array.prototype.some.call(sel.options, function(o){ return o.value===p; })){ sel.value = p; sel.dispatchEvent(new Event('change')); }
+  }catch(e){}
+}
 function abrirPagoCaja(el){
   openPagoCajaModal(el.getAttribute('data-persona'));
 }
@@ -12787,7 +12796,8 @@ function cajaSelPersona(el){
 
 // ── VISTA 2: CAJAS CHICAS ────────────────────────────────────
 function renderGastosCajas(){
-  var container = document.getElementById('gastos-content');
+  var enRB2 = (typeof rb2Vista!=='undefined' && rb2Vista==='caja' && document.getElementById('rb2-content'));
+  var container = enRB2 ? document.getElementById('rb2-content') : document.getElementById('gastos-content');
   if(!container) return;
   var personaActiva = (document.getElementById('caja-persona-sel')||{}).value || (function(){
     try{ var u=JSON.parse(sessionStorage.getItem('proesa_user')||'{}'); var k=_nombreAgrupacion(u.nombre||'');
@@ -12833,7 +12843,7 @@ function renderGastosCajas(){
   var rows = movs.map(function(m){
     var sc = m.saldo>0.005?'var(--green)':m.saldo<-0.005?'var(--red)':'var(--text2)';
     var acciones = m.g ?
-        '<button onclick="openGastoModal('+m.g.id+')" style="background:none;border:none;cursor:pointer;color:var(--accent)" title="Editar">✏️</button>'+
+        '<button onclick="openGastoModal('+m.g.id+',\'renderGastosCajas\')" style="background:none;border:none;cursor:pointer;color:var(--accent)" title="Editar">✏️</button>'+
         '<button onclick="deleteGasto('+m.g.id+')" style="background:none;border:none;cursor:pointer;color:var(--red)" title="Eliminar">🗑</button>'
       : '<span style="font-size:10px;color:var(--text3)">en Reembolsos</span>';
     return '<tr style="border-bottom:1px solid var(--border)">'+
@@ -12861,7 +12871,7 @@ function renderGastosCajas(){
   var detalleHtml = '<div class="section">'+
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">'+
       '<div style="font-size:14px;font-weight:700">👤 '+personaActiva+'</div>'+
-      '<button onclick="abrirPagoCaja(this)" data-persona="'+personaActiva+'" style="background:var(--green-bg);color:var(--green);border:1px solid var(--green);border-radius:6px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer">＋ Registrar anticipo / dinero entregado</button>'+
+      (enRB2?'':'<button onclick="abrirPagoCaja(this)" data-persona="'+personaActiva+'" style="background:var(--green-bg);color:var(--green);border:1px solid var(--green);border-radius:6px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer">＋ Registrar anticipo / dinero entregado</button>')+
     '</div>'+
     resumenPersona+
     '<div style="overflow-x:auto">'+
@@ -12880,7 +12890,19 @@ function renderGastosCajas(){
     '</table></div>'+
     '<div style="font-size:10.5px;color:var(--text3);margin-top:8px">Saldo en <b style="color:var(--green)">verde</b>: dinero que aún tiene por comprobar. Saldo en <b style="color:var(--red)">rojo</b>: lo que la empresa le debe reembolsar.</div>'+
     '</div>';
-  container.innerHTML = resumenHtml + detalleHtml;
+  var guiaHtml = enRB2 ?
+    '<div class="section" style="margin-bottom:14px">'+
+      '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">'+
+        '<div><div style="font-size:15px;font-weight:700">👛 Caja chica</div>'+
+        '<div style="font-size:12px;color:var(--text2);margin-top:4px;max-width:640px;line-height:1.5">Aquí se lleva el dinero que se entrega <b>por adelantado</b> para cubrir gastos. '+
+        '<b>1.</b> Registra el anticipo cuando te den el dinero. <b>2.</b> Registra cada gasto que hagas con él, con su ticket. '+
+        '<b>3.</b> El saldo te dice si sobra dinero por devolver o si la empresa te debe la diferencia.</div></div>'+
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">'+
+          '<button onclick="abrirPagoCaja(this)" data-persona="'+personaActiva+'" class="btn btn-primary" style="font-size:12px">💵 Registrar anticipo</button>'+
+          '<button onclick="cajaNuevoGasto(this)" data-persona="'+personaActiva+'" class="btn btn-secondary" style="font-size:12px">🧾 Registrar gasto</button>'+
+        '</div>'+
+      '</div></div>' : '';
+  container.innerHTML = guiaHtml + resumenHtml + detalleHtml;
   var sel = document.getElementById('caja-persona-sel');
   if(sel) sel.value = personaActiva;
 }
@@ -13211,7 +13233,9 @@ function saveGasto(){
   var partidas = _gastoPartidasTemp
     .filter(function(p){ return (p.concepto && p.concepto.trim()) && (parseFloat(p.monto)||0) > 0; })
     .map(function(p){ return { concepto:p.concepto.trim(), proveedor:(p.proveedor||'').trim(), categoria:p.categoria||'', monto:parseFloat(p.monto)||0, comprobante:p.comprobante||'', notas:(p.notas||'').trim() }; });
-  if(partidas.length===0){ alert('Agrega al menos una partida en el Detalle de gastos, con concepto y monto mayor a 0 (ej. Uber $150).'); return; }
+  var _montoDadoChk = parseFloat(document.getElementById('gasto-montoDado').value)||0;
+  if(partidas.length===0 && _montoDadoChk<=0){ alert('Agrega al menos una partida en el Detalle de gastos (ej. Uber $150).\n\nSi solo vas a registrar dinero entregado por adelantado (anticipo), escribe la cantidad en "Monto Dado" y deja las partidas vacías.'); return; }
+  if(partidas.length===0 && !confirm('Se registrará como ANTICIPO: $'+fmt(_montoDadoChk)+' entregados, sin gastos todavía.\n\nDespués registra cada gasto por separado con "Monto Dado" en 0. ¿Continuar?')) return;
 
   var recibio = document.getElementById('gasto-recibio').value;
   if(recibio==='__nueva__'){
@@ -13243,7 +13267,7 @@ function saveGasto(){
     entrego: document.getElementById('gasto-entrego').value,
     recibio: recibio,
     concepto: concepto,
-    categoria: catHeader,
+    categoria: catHeader || (partidas.length===0 ? 'Anticipo' : ''),
     subcategoria: subHeader,
     noDeducible: document.getElementById('gasto-noDeducible').checked,
     montoDado: parseFloat(document.getElementById('gasto-montoDado').value)||0,
@@ -13409,7 +13433,7 @@ function rb2SetVista(v){
   rb2Vista = (v==='cobrados') ? 'cobrar' : v;
   v = rb2Vista;
   rb2SyncTabAmounts();
-  ['cobrar','pagar','pagados','registro','requisicion','historial'].forEach(function(id){
+  ['cobrar','pagar','pagados','registro','requisicion','historial','caja'].forEach(function(id){
     var btn = document.getElementById('rb2-btn-'+id);
     if(btn) btn.classList.remove('activo');
   });
@@ -13422,6 +13446,7 @@ function rb2SetVista(v){
   else if(v==='registro') rb2RenderRegistroGastos();
   else if(v==='requisicion') rb2RenderRequisiciones();
   else if(v==='historial') rb2RenderHistorialPagos();
+  else if(v==='caja') renderGastosCajas();
 }
 
 // ── HELPERS ──────────────────────────────────────────────────
@@ -15046,6 +15071,7 @@ function rb2ExcelIndividual(r){
         <div class="rb2-fila">
           <button id="rb2-btn-registro" class="rb2-paso" onclick="rb2SetVista('registro')"><span class="rb2-num rb2-num-alt">🧾</span><span class="rb2-txt"><span class="rb2-lbl">Registro de gastos <span class="rb2-badge" id="rb2-badge-registro"></span></span><span class="rb2-desc">Todos los gastos</span></span></button>
           <button id="rb2-btn-requisicion" class="rb2-paso" onclick="rb2SetVista('requisicion')"><span class="rb2-num rb2-num-alt">📝</span><span class="rb2-txt"><span class="rb2-lbl">Requisiciones <span class="rb2-badge" id="rb2-badge-requisicion"></span></span><span class="rb2-desc">Solicitud y autorización</span></span></button>
+          <button id="rb2-btn-caja" class="rb2-paso" onclick="rb2SetVista('caja')"><span class="rb2-num rb2-num-alt">👛</span><span class="rb2-txt"><span class="rb2-lbl">Caja chica</span><span class="rb2-desc">Anticipos y saldo por persona</span></span></button>
         </div>
       </div>
       <div class="rb2-grupo" style="border-top:3px solid var(--red)">
