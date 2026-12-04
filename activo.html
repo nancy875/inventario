@@ -82,6 +82,17 @@ textarea{min-height:64px;resize:vertical}
 .pf-tab td.e{background:#F4F5F8;color:#555;width:24%;font-weight:700}
 .pf-codigos{display:flex;align-items:center;gap:12px} .pf-bc svg,.pf-bc img{height:16mm;width:auto;display:block}
 .pf-foto{max-height:45mm;max-width:70mm;border:1px solid #bbb;margin-top:6px}
+.pf-fotos{display:flex;flex-wrap:wrap;gap:8px} .pf-fotos figure{margin:0;break-inside:avoid} .pf-fotos figcaption{font-size:8pt;color:#555;text-align:center}
+.galeria{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:10px}
+.galeria figure{margin:0} .galeria img{width:100%;height:150px;object-fit:cover;border-radius:10px;border:1px solid var(--border);display:block;cursor:zoom-in}
+.galeria figcaption{font-size:12px;color:var(--text2);text-align:center;margin-top:3px}
+.foto-item{display:flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:10px;padding:6px;margin-top:8px;background:#fff}
+.foto-item img{width:64px;height:64px;object-fit:cover;border-radius:8px;flex:0 0 auto}
+.foto-item input{flex:1;padding:8px 10px;font-size:14px}
+.quitar{flex:0 0 auto;border:none;background:var(--red-bg);color:var(--red);border-radius:8px;width:34px;height:34px;font-size:15px;cursor:pointer}
+.doc-item{display:flex;align-items:center;gap:10px;border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin-top:8px;background:#fff}
+.doc-ic{font-size:22px} .doc-tx{flex:1;min-width:0;font-size:14px} .doc-tx b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mini{border:1px solid var(--navy);background:#fff;color:var(--navy);border-radius:8px;padding:7px 12px;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer}
 .pf-firmas{display:flex;gap:30px;margin-top:14mm;break-inside:avoid}
 .pf-firmas div{flex:1;text-align:center;font-size:9.5pt;border-top:1px solid #111;padding-top:5px}
 .pf-pie{margin-top:5mm;break-inside:avoid;font-size:8pt;color:#666;border-top:1px solid #ccc;padding-top:5px;display:flex;justify-content:space-between}
@@ -151,7 +162,8 @@ var refHW = db.ref('proesa/hw');
 
 var FOLIO = (new URLSearchParams(location.search).get('inv')||'').trim().toUpperCase();
 var PREFIJO = (FOLIO.match(/^(EC|ME)-/)||[])[1] || '';
-var hwLista = [], hwCargado = false, bien = null, fotoNueva = null, usuarioNombre = '', borrador = null;
+var hwLista = [], hwCargado = false, bien = null, usuarioNombre = '', borrador = null;
+var fotosEdit = [], fotosCambiaron = false, fotosCargando = false, docsEdit = [], docsCambiaron = false;
 
 function $(id){ return document.getElementById(id); }
 function esc(t){ return String(t==null?'':t).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
@@ -247,12 +259,14 @@ function mostrarPublica(b, err){
 
 function cargarFoto(cb){
   var box=$('fotoBox'); if(box) box.innerHTML='<div class="spin"></div>';
-  db.ref('hwfotos/'+FOLIO).once('value').then(function(s){
-    var f=s.val(); var src=f&&(f.data||f); var ok=(typeof src==='string' && src.indexOf('data:image')===0);
-    if($('fotoBox')) $('fotoBox').innerHTML = ok ? '<img class="foto" src="'+src+'" alt="Foto del bien">' : '';
-    if(cb) cb(ok?src:null);
-  }).catch(function(){ if($('fotoBox')) $('fotoBox').innerHTML=''; if(cb) cb(null); });
+  leerFotosGuardadas(function(lista){
+    if($('fotoBox')) $('fotoBox').innerHTML = !lista.length ? '' : lista.length===1
+      ? '<img class="foto" src="'+lista[0].data+'" alt="Foto del bien">'+(lista[0].nota?'<div class="muted centro" style="margin-top:4px">'+esc(lista[0].nota)+'</div>':'')
+      : '<div class="galeria">'+lista.map(function(f,i){ return '<figure><img src="'+f.data+'" alt="Foto '+(i+1)+'" onclick="verFotoGrande(this.src)"><figcaption>'+esc(f.nota||('Foto '+(i+1)))+'</figcaption></figure>'; }).join('')+'</div>';
+    if(cb) cb(lista);
+  });
 }
+function verFotoGrande(src){ var w=window.open('','_blank'); if(w){ w.document.write('<title>Foto '+FOLIO+'</title><body style="margin:0;background:#111"><img src="'+src+'" style="max-width:100%;display:block;margin:auto">'); } }
 
 function pantallaLogin(msg){
   vista('<div class="card">'+encabezadoFolio()+
@@ -286,7 +300,7 @@ function cargar(){
   }, function(){ vista('<div class="card"><h2>Sin acceso</h2><p class="muted">No se pudo leer el inventario. Verifica que tu usuario esté autorizado.</p></div>'); });
 }
 function buscarBien(){ return hwLista.find(function(h){ return h && (h.etiqueta===FOLIO || h.inv===FOLIO); }) || null; }
-function decidir(msgOk){ bien = buscarBien(); if(!bien && FOLIO===FOLIO_EJEMPLO) bien = datosEjemplo(); if(bien) verFicha(msgOk); else sinRegistro(); }
+function decidir(msgOk){ bien = buscarBien(); if(!bien && FOLIO===FOLIO_EJEMPLO) bien = datosEjemplo(); if(bien){ if(!msgOk && repararSiHaceFalta()) return; verFicha(msgOk); } else sinRegistro(); }
 
 function verFicha(msgOk){
   var b=bien, per=periodosResguardo(b), act=per.length&&!per[per.length-1].hasta?per[per.length-1]:null;
@@ -310,9 +324,10 @@ function verFicha(msgOk){
         (b.factura?d('No. de factura', b.factura):'')+(b.proveedor?d('Proveedor', b.proveedor):'')+
         (b.especif?d('Especificaciones', b.especif):'')+(b.obs?d('Observaciones', b.obs):'')+
       '<h3>Historial de resguardo</h3>'+(hist?'<div class="hist">'+hist+'</div>':'<p class="muted">Sin movimientos registrados.</p>')+
+      '<h3>Acta y documentos</h3>'+(aArreglo(b.documentos).length?aArreglo(b.documentos).map(function(x,i){ return '<div class="doc-item"><span class="doc-ic">'+(/pdf/.test(x.tipo||'')?'📄':'🖼️')+'</span><div class="doc-tx"><b>'+esc(x.nombre)+'</b><div class="muted">'+esc(x.categoria||'Documento')+' · '+esc(x.fecha||'')+'</div></div><button type="button" class="mini" onclick="abrirDoc(aArreglo(bien.documentos)['+i+'])">Ver</button></div>'; }).join(''):'<p class="muted">Todavía no se adjunta el acta de entrega-recepción firmada.</p>')+
       '<button class="btn pri" onclick="imprimirFicha()">🖨️ Imprimir ficha de resguardo</button>'+
       '<button class="btn sec" onclick="cambiarResguardo()">🔄 Cambiar resguardatario</button>'+
-      '<button class="btn gray" onclick="formulario(true)">✏️ Editar datos del bien</button>'+
+      '<button class="btn gray" onclick="formulario(true)">✏️ Editar datos, fotos o acta</button>'+
     '</div>');
   pintarCodigos('cod-qr','cod-bc',92);
   if(b.tieneFoto) cargarFoto();
@@ -353,7 +368,7 @@ function confirmarLigar(id){
     var i=arr.findIndex(function(x){return x&&x.id===id;});
     if(i<0) return 'No se encontró el bien.';
     if(arr.some(function(x){ return x && x.etiqueta===FOLIO; })) return 'Esta etiqueta ya fue asignada a otro bien.';
-    arr[i].etiqueta=FOLIO; arr[i].etiquetaAsignada={por:usuarioNombre, fecha:hoy()};
+    arr[i].etiqueta=FOLIO; arr[i].etiquetaAsignada={por:usuarioNombre, fecha:fechaBaseDe(arr[i])};
   }, 'Etiqueta ligada a '+h.inv+'. Revisa que tenga resguardatario y área.');
 }
 
@@ -376,7 +391,7 @@ function datosEjemplo(){
 function asegurarEjemplo(arr, id){
   var i=arr.findIndex(function(x){ return x && x.id===id; });
   if(i<0 && FOLIO===FOLIO_EJEMPLO && !arr.some(function(x){ return x && (x.etiqueta===FOLIO||x.inv===FOLIO); })){
-    var e=datosEjemplo(); e.altaPorQR={por:usuarioNombre, fecha:hoy()}; arr.push(e); i=arr.length-1;
+    var e=datosEjemplo(); e.altaPorQR={por:usuarioNombre, fecha:e.fechaResguardo}; arr.push(e); i=arr.length-1;
   }
   return i;
 }
@@ -387,18 +402,128 @@ function cargarEjemplo(){
 
 // ─── Formulario de alta / edición ────────────────────────────────────────────
 function opciones(lista, sel){ return lista.map(function(o){ return '<option'+(o===sel?' selected':'')+'>'+esc(o)+'</option>'; }).join(''); }
+// Da formato a nombres, áreas y ubicaciones: "SECCION DE cultura y educacion" → "Seccion de Cultura y Educacion"
+var SIGLAS=['CDMX','TI','RH','DIF','SAT','IMSS','UNAM','IPN','SEP','PC','CPU','UPS','USB','HP','LG','S/N','DGJSL','DGA','JUD'];
+// Correcciones frecuentes de captura (acentos y errores de dedo)
+var CORRIGE={alcandia:'Alcaldía',alcaldia:'Alcaldía',cuauhtemoc:'Cuauhtémoc',direccion:'Dirección',subdireccion:'Subdirección',coordinacion:'Coordinación',educacion:'Educación',administracion:'Administración',juridica:'Jurídica',informatica:'Informática',participacion:'Participación',atencion:'Atención',comunicacion:'Comunicación',planeacion:'Planeación',innovacion:'Innovación',gestion:'Gestión',seccion:'Sección',unidad:'Unidad',oficina:'Oficina'};
+var PARTICULAS=['de','del','la','las','los','el','y','e','en','a','al','para','por','con','o','u'];
+function formatoTitulo(t){
+  t=String(t||'').replace(/\s+/g,' ').trim(); if(!t) return '';
+  var i=0;
+  return t.split(' ').map(function(pal){
+    return pal.split('-').map(function(w){
+      var lw=w.toLocaleLowerCase('es-MX'), idx=i++;
+      if(CORRIGE[lw]) return CORRIGE[lw];
+      if(idx>0 && PARTICULAS.indexOf(lw)>=0) return lw;
+      if(SIGLAS.indexOf(w.toUpperCase())>=0 || /^[BCDFGHJKLMNPQRSTVWXYZÑ]{2,5}$/.test(w)) return w.toUpperCase(); // siglas: CDMX, TI, RH
+      return lw.charAt(0).toLocaleUpperCase('es-MX')+lw.slice(1);
+    }).join('-');
+  }).join(' ');
+}
+// Fecha que se registra para los cambios de esta captura (por defecto, el día del resguardo actual)
+function fechaBaseDe(b){
+  var per=b?periodosResguardo(b):[], act=per.length&&!per[per.length-1].hasta?per[per.length-1]:null;
+  return (act&&act.desde)||(b&&b.fechaResguardo)||(b&&b.fecha)||hoy();
+}
+var fechaMov='';
+
+// ── Fotos (varias por bien) ──
+function renderFotosEdit(){
+  var box=$('f-fotos'); if(!box) return;
+  if(fotosCargando){ box.innerHTML='<div class="spin"></div>'; return; }
+  box.innerHTML = fotosEdit.length ? fotosEdit.map(function(f,i){
+    return '<div class="foto-item"><img src="'+f.data+'" alt="Foto '+(i+1)+'">'+
+      '<input placeholder="¿Qué muestra? Ej. Frente, Número de serie" value="'+esc(f.nota||'')+'" oninput="fotosEdit['+i+'].nota=this.value;fotosCambiaron=true">'+
+      '<button type="button" class="quitar" title="Quitar foto" onclick="quitarFoto('+i+')">✕</button></div>';
+  }).join('') : '<p class="muted">Sin fotos. Puedes agregar varias (frente, número de serie, etc.).</p>';
+}
+function quitarFoto(i){ if(!confirm('¿Quitar esta foto?')) return; fotosEdit.splice(i,1); fotosCambiaron=true; renderFotosEdit(); }
+function leerFoto(input){
+  var files=Array.prototype.slice.call(input.files||[]); input.value='';
+  files.forEach(function(f){
+    comprimirImagen(f, 1024, 0.72, function(data){
+      if(!data) return;
+      var nota = fotosEdit.length===0 ? 'Frente' : (fotosEdit.length===1 ? 'Número de serie' : '');
+      fotosEdit.push({data:data, nota:nota}); fotosCambiaron=true; renderFotosEdit();
+    });
+  });
+}
+function comprimirImagen(file, max, calidad, cb){
+  var r=new FileReader();
+  r.onload=function(e){ var img=new Image(); img.onload=function(){
+    var k=Math.min(1, max/Math.max(img.width,img.height)), c=document.createElement('canvas');
+    c.width=Math.round(img.width*k); c.height=Math.round(img.height*k);
+    var g=c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height); g.drawImage(img,0,0,c.width,c.height);
+    cb(c.toDataURL('image/jpeg',calidad));
+  }; img.onerror=function(){ cb(null); }; img.src=e.target.result; };
+  r.readAsDataURL(file);
+}
+// Lee las fotos guardadas (formato nuevo con lista, o el anterior de una sola foto)
+function leerFotosGuardadas(cb){
+  db.ref('hwfotos/'+FOLIO).once('value').then(function(s){
+    var f=s.val(), lista=[];
+    if(f && Array.isArray(f.fotos)) lista=f.fotos.filter(function(x){ return x && typeof x.data==='string' && x.data.indexOf('data:image')===0; });
+    else if(f && f.fotos && typeof f.fotos==='object') lista=Object.keys(f.fotos).map(function(k){return f.fotos[k];}).filter(function(x){ return x && x.data; });
+    else { var src=f&&(f.data||f); if(typeof src==='string' && src.indexOf('data:image')===0) lista=[{data:src, nota:''}]; }
+    cb(lista);
+  }).catch(function(){ cb([]); });
+}
+
+// ── Acta de entrega-recepción y otros documentos (privados: solo personal autorizado) ──
+function renderDocsEdit(){
+  var box=$('f-docs'); if(!box) return;
+  box.innerHTML = docsEdit.length ? docsEdit.map(function(d,i){
+    return '<div class="doc-item"><span class="doc-ic">'+(/pdf/.test(d.tipo||'')?'📄':'🖼️')+'</span><div class="doc-tx"><b>'+esc(d.nombre)+'</b><div class="muted">'+esc(d.categoria||'Documento')+' · '+esc(d.fecha||'')+' · '+Math.max(1,Math.round((d.tamano||0)/1024))+' KB</div></div>'+
+      '<button type="button" class="mini" onclick="abrirDoc(docsEdit['+i+'])">Ver</button><button type="button" class="quitar" title="Quitar" onclick="quitarDoc('+i+')">✕</button></div>';
+  }).join('') : '<p class="muted">Sin documentos adjuntos.</p>';
+}
+function quitarDoc(i){ if(!confirm('¿Quitar "'+docsEdit[i].nombre+'"?')) return; docsEdit.splice(i,1); docsCambiaron=true; renderDocsEdit(); }
+function leerDocs(input){
+  var files=Array.prototype.slice.call(input.files||[]); input.value='';
+  var fechaTx=fechaTxt(($('f-fechaMov')&&$('f-fechaMov').value)||fechaMov||hoy());
+  files.forEach(function(f){
+    var base={id:Date.now()+Math.floor(Math.random()*1000), nombre:f.name, categoria:'Acta de entrega-recepción firmada', fecha:fechaTx, usuario:usuarioNombre};
+    if(/^image\//.test(f.type)){
+      comprimirImagen(f, 1700, 0.8, function(data){ if(!data) return;
+        base.tipo='image/jpeg'; base.data=data; base.tamano=Math.round(data.length*0.75);
+        docsEdit.push(base); docsCambiaron=true; renderDocsEdit(); });
+    } else if(f.type==='application/pdf' || /\.pdf$/i.test(f.name)){
+      if(f.size>5*1024*1024){ alert('"'+f.name+'" pesa más de 5 MB. Escanéalo en menor resolución o tómale fotos.'); return; }
+      var r=new FileReader(); r.onload=function(e){ base.tipo='application/pdf'; base.data=e.target.result; base.tamano=f.size; docsEdit.push(base); docsCambiaron=true; renderDocsEdit(); };
+      r.readAsDataURL(f);
+    } else alert('"'+f.name+'": solo se aceptan PDF o fotos.');
+  });
+}
+function abrirDoc(d){
+  if(!d||!d.data) return;
+  try{
+    var p=d.data.split(','), bin=atob(p[1]), u=new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i);
+    var url=URL.createObjectURL(new Blob([u],{type:d.tipo||'application/octet-stream'}));
+    var w=window.open(url,'_blank'); if(!w){ var a=document.createElement('a'); a.href=url; a.download=d.nombre||'documento'; a.click(); }
+  }catch(e){ alert('No se pudo abrir el documento.'); }
+}
+
 function formulario(editar){
   var b = editar ? bien : (borrador||{});
-  if(!editar && !borrador) fotoNueva = null;
+  if(!borrador || editar){
+    fotosEdit=[]; fotosCambiaron=false; docsCambiaron=false;
+    docsEdit = editar ? aArreglo(b.documentos).map(function(d){ return Object.assign({},d); }) : [];
+  }
+  fechaMov = editar ? fechaBaseDe(b) : (b.fechaResguardo||b.fecha||fechaMov||hoy());
   var clasifs=(CLASIF[PREFIJO]||[]).concat(['Otro']); if(b.clasif && clasifs.indexOf(b.clasif)<0) clasifs.unshift(b.clasif);
+  var per=editar?periodosResguardo(b):[], act=per.length&&!per[per.length-1].hasta?per[per.length-1]:null;
   var resgHTML = editar
-    ? '<div class="resg"><div class="muted">Resguardatario actual</div><div class="n">'+esc(b.resguardatario||'Sin asignar')+'</div><div class="a">'+esc(b.area||'')+'</div>'+
-      '<div class="muted" style="margin-top:6px">Para cambiarlo usa “Cambiar resguardatario”, así queda en el historial con sus fechas.</div></div>'
+    ? '<div class="aviso" style="margin-bottom:4px">Aquí puedes <b>corregir</b> el nombre, el área o la fecha si se capturaron mal. Es una corrección: no se registra como cambio de resguardatario. Para entregar el bien a otra persona usa “Cambiar resguardatario”.</div>'+
+      '<label>Resguardatario</label><input id="f-resguardatario" list="dl-resg" value="'+esc(b.resguardatario||(per.length?per[per.length-1].nombre:''))+'" placeholder="Nombre completo de la persona" oninput="autoArea(\'f-resguardatario\',\'f-area\')">'+datalist('dl-resg','resguardatario')+
+      '<label>Área / Dirección</label><input id="f-area" list="dl-area" value="'+esc(b.area||'')+'" placeholder="Ej. Dirección de Cultura y Educación" oninput="this.dataset.auto=\'\'">'+datalist('dl-area','area')+
+      '<label>Fecha de asignación</label><input id="f-fechaResguardo" type="date" value="'+esc((act&&act.desde)||b.fechaResguardo||'')+'">'
     : '<label>Resguardatario <span class="req">*</span></label><input id="f-resguardatario" list="dl-resg" value="'+esc(b.resguardatario)+'" placeholder="Nombre completo de la persona" oninput="autoArea(\'f-resguardatario\',\'f-area\')">'+datalist('dl-resg','resguardatario')+
-      '<label>Área <span class="req">*</span></label><input id="f-area" list="dl-area" value="'+esc(b.area)+'" placeholder="Se llena sola si la persona es del equipo" oninput="this.dataset.auto=\'\'">'+datalist('dl-area','area')+
-      '<label>Fecha de asignación <span class="req">*</span></label><input id="f-fechaResguardo" type="date" value="'+esc(b.fechaResguardo||hoy())+'">';
+      '<label>Área / Dirección <span class="req">*</span></label><input id="f-area" list="dl-area" value="'+esc(b.area)+'" placeholder="Ej. Dirección de Cultura y Educación" oninput="this.dataset.auto=\'\'">'+datalist('dl-area','area')+
+      '<label>Fecha de asignación <span class="req">*</span></label><input id="f-fechaResguardo" type="date" value="'+esc(b.fechaResguardo||fechaMov)+'">';
   vista('<div class="card">'+encabezadoFolio()+
     '<h2>'+(editar?'Editar datos del bien':'Registrar bien nuevo')+'</h2>'+
+    (editar?'<label>Fecha con la que se registran estos cambios</label><input id="f-fechaMov" type="date" value="'+esc(fechaMov)+'"><div class="muted" style="margin-top:4px">Se usa en el historial, las fotos y los documentos que agregues ahora.</div>':'')+
     '<h3>Datos generales</h3>'+
     '<label>Código de la etiqueta</label><input value="'+esc(FOLIO)+'" readonly>'+bloqueCodigos()+
     '<label>Nombre del equipo <span class="req">*</span></label><input id="f-desc" value="'+esc(b.desc)+'" placeholder="Ej. Laptop, monitor, silla ejecutiva">'+
@@ -406,37 +531,41 @@ function formulario(editar){
     '<label>Clasificación <span class="req">*</span></label><select id="f-clasif">'+opciones(clasifs,b.clasif)+'</select>'+
     '<div class="fila"><div><label>Marca</label><input id="f-marca" value="'+esc(b.marca)+'"></div><div><label>Modelo</label><input id="f-modelo" value="'+esc(b.modelo)+'"></div></div>'+
     '<div class="fila"><div><label>Color</label><input id="f-color" value="'+esc(b.color)+'"></div><div><label>Estado <span class="req">*</span></label><select id="f-estado">'+opciones(ESTADOS,b.estado||'Nuevo')+'</select></div></div>'+
-    '<label>Ubicación <span class="req">*</span></label><input id="f-ubicacion" list="dl-ubic" value="'+esc(b.ubicacion==='Otro'?'':b.ubicacion)+'" placeholder="Ej. Oficina Toluca, piso 2, Dirección">'+datalistUbic()+
-    '<div class="fila"><div><label>Fecha de ingreso</label><input id="f-fecha" type="date" value="'+esc(b.fecha||hoy())+'"></div><div><label>No. de factura</label><input id="f-factura" value="'+esc(b.factura)+'"></div></div>'+
+    '<label>Ubicación <span class="req">*</span></label><input id="f-ubicacion" list="dl-ubic" value="'+esc(b.ubicacion==='Otro'?'':b.ubicacion)+'" placeholder="Ej. Alcaldía Cuauhtémoc, Dirección de Cultura y Educación">'+datalistUbic()+
+    '<div class="fila"><div><label>Fecha de ingreso</label><input id="f-fecha" type="date" value="'+esc(b.fecha||fechaMov)+'"></div><div><label>No. de factura</label><input id="f-factura" value="'+esc(b.factura)+'"></div></div>'+
     '<label>Proveedor</label><input id="f-proveedor" value="'+esc(b.proveedor)+'">'+
     '<label>Especificaciones</label><textarea id="f-especif">'+esc(b.especif)+'</textarea>'+
     '<label>Observaciones</label><textarea id="f-obs">'+esc(b.obs)+'</textarea>'+
-    '<label>Foto del bien</label>'+
+    '<h3>Fotos del bien</h3>'+
     '<div class="fila"><div><button type="button" class="btn sec" style="margin-top:0" onclick="$(\'f-foto-cam\').click()">📷 Tomar foto</button></div>'+
-    '<div><button type="button" class="btn sec" style="margin-top:0" onclick="$(\'f-foto-arch\').click()">📎 Adjuntar foto</button></div></div>'+
+    '<div><button type="button" class="btn sec" style="margin-top:0" onclick="$(\'f-foto-arch\').click()">📎 Adjuntar fotos</button></div></div>'+
     '<input id="f-foto-cam" type="file" accept="image/*" capture="environment" class="oculto" onchange="leerFoto(this)">'+
-    '<input id="f-foto-arch" type="file" accept="image/*" class="oculto" onchange="leerFoto(this)">'+
-    '<div class="muted" style="margin-top:6px">Puedes tomarla en este momento o elegir una que ya tengas en el celular o la computadora.</div>'+
-    '<img id="f-prev" class="foto fotoprev'+(fotoNueva?'':' oculto')+'" src="'+(fotoNueva||'')+'" alt="Vista previa">'+
+    '<input id="f-foto-arch" type="file" accept="image/*" multiple class="oculto" onchange="leerFoto(this)">'+
+    '<div class="muted" style="margin-top:6px">Agrega todas las que necesites: el frente, la etiqueta con el número de serie, etc.</div>'+
+    '<div id="f-fotos"></div>'+
+    '<h3>Acta de entrega-recepción</h3>'+
+    '<button type="button" class="btn sec" style="margin-top:0" onclick="$(\'f-doc\').click()">📑 Adjuntar acta firmada (PDF o foto)</button>'+
+    '<input id="f-doc" type="file" accept="application/pdf,image/*" multiple class="oculto" onchange="leerDocs(this)">'+
+    '<div class="muted" style="margin-top:6px">Solo la ve el personal autorizado; no aparece al escanear la etiqueta.</div>'+
+    '<div id="f-docs"></div>'+
     '<h3>Resguardo</h3>'+resgHTML+
-    '<button class="btn pri" onclick="'+(editar?'guardarEdicion()':'revisarAlta()')+'">'+(editar?'Guardar cambios':'Continuar')+'</button>'+
+    '<button class="btn pri" id="btnGuardar" onclick="'+(editar?'guardarEdicion()':'revisarAlta()')+'">'+(editar?'Guardar cambios':'Continuar')+'</button>'+
     '<button class="btn gray" onclick="borrador=null;decidir()">Cancelar</button>'+
     '<div class="err" id="ferr"></div></div>');
   pintarCodigos('cod-qr','cod-bc',92);
-}
-function leerFoto(input){
-  var f=input.files&&input.files[0]; if(!f) return;
-  var r=new FileReader();
-  r.onload=function(e){ var img=new Image(); img.onload=function(){
-    var max=1024, k=Math.min(1, max/Math.max(img.width,img.height)), c=document.createElement('canvas');
-    c.width=Math.round(img.width*k); c.height=Math.round(img.height*k); c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-    fotoNueva=c.toDataURL('image/jpeg',0.72); var p=$('f-prev'); p.src=fotoNueva; p.classList.remove('oculto');
-  }; img.src=e.target.result; };
-  r.readAsDataURL(f);
+  renderDocsEdit();
+  if(editar && b.tieneFoto && !fotosCambiaron){
+    fotosCargando=true; renderFotosEdit();
+    leerFotosGuardadas(function(l){ fotosCargando=false; fotosEdit=l.map(function(x){ return {data:x.data, nota:x.nota||''}; }); renderFotosEdit(); });
+  } else renderFotosEdit();
 }
 var CAMPOS=['desc','serie','clasif','marca','modelo','color','estado','ubicacion','fecha','factura','proveedor','especif','obs'];
 function leerCampos(extra){
-  var o={}; CAMPOS.concat(extra||[]).forEach(function(c){ var el=$('f-'+c); o[c]=el?(el.value||'').trim():''; }); return o;
+  var o={}; CAMPOS.concat(extra||[]).forEach(function(c){ var el=$('f-'+c); o[c]=el?(el.value||'').trim():''; });
+  ['ubicacion','resguardatario','area'].forEach(function(c){ if(o[c]) o[c]=formatoTitulo(o[c]); });
+  if(o.desc) o.desc=o.desc.replace(/\s+/g,' ');
+  if(o.serie) o.serie=o.serie.replace(/\s+/g,'').toUpperCase();
+  return o;
 }
 
 // Alta: primero revisar, luego OK y guardar
@@ -448,45 +577,62 @@ function revisarAlta(){
   if(!o.resguardatario) return mostrarErr('ferr','Falta el resguardatario.');
   if(!o.area) return mostrarErr('ferr','Falta el área.');
   if(!o.fechaResguardo) return mostrarErr('ferr','Falta la fecha de asignación.');
-  borrador=o;
+  borrador=o; fechaMov=o.fechaResguardo;
   vista('<div class="card resumen">'+encabezadoFolio()+'<h2>Revisa antes de guardar</h2>'+bloqueCodigos()+
     '<h3>Datos generales</h3>'+d('Nombre del equipo',o.desc)+d('No. de serie',o.serie)+d('Clasificación',o.clasif)+
     d('Marca / modelo',[o.marca,o.modelo].filter(Boolean).join(' · '))+d('Color',o.color)+d('Estado',o.estado)+d('Ubicación',o.ubicacion)+d('Fecha de ingreso',fechaTxt(o.fecha))+
     (o.factura?d('No. de factura',o.factura):'')+(o.proveedor?d('Proveedor',o.proveedor):'')+
     '<h3>Resguardo</h3>'+d('Resguardatario',o.resguardatario)+d('Área',o.area)+d('Desde',fechaTxt(o.fechaResguardo))+
-    (fotoNueva?'<img class="foto fotoprev" src="'+fotoNueva+'">':'<p class="muted">Sin foto.</p>')+
+    '<h3>Fotos ('+fotosEdit.length+')</h3>'+(fotosEdit.length?'<div class="galeria">'+fotosEdit.map(function(f){ return '<figure><img src="'+f.data+'"><figcaption>'+esc(f.nota||'')+'</figcaption></figure>'; }).join('')+'</div>':'<p class="muted">Sin fotos.</p>')+
+    '<h3>Documentos ('+docsEdit.length+')</h3>'+(docsEdit.length?docsEdit.map(function(x){ return d(x.categoria||'Documento', x.nombre); }).join(''):'<p class="muted">Sin acta adjunta.</p>')+
     '<button class="btn pri" id="btnGuardar" onclick="confirmarAlta()">✓ OK, guardar</button>'+
     '<button class="btn gray" onclick="formulario(false)">Corregir</button><div class="err" id="ferr"></div></div>');
   pintarCodigos('cod-qr','cod-bc',92);
 }
 function confirmarAlta(){
-  var o=borrador, foto=fotoNueva;
+  var o=borrador, fotos=fotosEdit.slice(), docs=docsEdit.slice(); fechaMov=o.fechaResguardo;
   guardarEnInventario(function(arr){
     if(arr.some(function(x){ return x && (x.etiqueta===FOLIO || x.inv===FOLIO); })) return 'Esta etiqueta ya fue registrada por alguien más. Recarga la página.';
-    var n={id:Date.now(), inv:FOLIO, etiqueta:FOLIO, documentos:[], altaPorQR:{por:usuarioNombre, fecha:hoy()}};
+    var n={id:Date.now(), inv:FOLIO, etiqueta:FOLIO, documentos:docs, altaPorQR:{por:usuarioNombre, fecha:o.fechaResguardo}};
     CAMPOS.forEach(function(c){ n[c]=o[c]; });
     n.resguardatario=o.resguardatario; n.area=o.area; n.fechaResguardo=o.fechaResguardo;
-    n.historialResguardo=[{accion:'Asignado', nombre:o.resguardatario, area:o.area, fecha:o.fechaResguardo, estado:o.estado, notas:'Alta del bien', por:usuarioNombre, registrado:hoy()}];
-    if(foto) n.tieneFoto=true;
+    n.historialResguardo=[{accion:'Asignado', nombre:o.resguardatario, area:o.area, fecha:o.fechaResguardo, estado:o.estado, notas:'Alta del bien', por:usuarioNombre, registrado:o.fechaResguardo}];
+    n.tieneFoto=fotos.length>0;
     arr.push(n);
-  }, 'Bien registrado con la etiqueta '+FOLIO+'.', foto, function(){ borrador=null; });
+  }, 'Bien registrado con la etiqueta '+FOLIO+'.', fotos.length?fotos:undefined, function(){ borrador=null; });
 }
 
 function guardarEdicion(){
-  var o=leerCampos();
+  var o=leerCampos(['resguardatario','area','fechaResguardo']);
   if(!o.desc) return mostrarErr('ferr','Falta el nombre del equipo.');
   if(!o.ubicacion) return mostrarErr('ferr','Falta la ubicación.');
   if(!o.serie) return mostrarErr('ferr','Falta el número de serie (si no tiene, escribe S/N).');
-  var foto=fotoNueva, id=bien.id;
+  if(fotosCargando) return mostrarErr('ferr','Espera a que terminen de cargar las fotos.');
+  var fm=($('f-fechaMov')&&$('f-fechaMov').value)||fechaMov||hoy(); fechaMov=fm;
+  var fotos=fotosCambiaron?fotosEdit.slice():undefined, docs=docsCambiaron?docsEdit.slice():null, id=bien.id;
   guardarEnInventario(function(arr){
     var i=asegurarEjemplo(arr, id); if(i<0) return 'El bien ya no existe en el inventario.';
-    var prev=arr[i];
+    var prev=arr[i], h=aArreglo(prev.historialResguardo);
     if((prev.estado||'')!==(o.estado||'')){
-      prev.historialResguardo=(prev.historialResguardo||[]).concat([{accion:'Cambio de estado', nombre:prev.resguardatario||'', fecha:hoy(), de:prev.estado||'', estado:o.estado, notas:'Editado desde etiqueta QR', por:usuarioNombre}]);
+      h.push({accion:'Cambio de estado', nombre:prev.resguardatario||'', fecha:fm, de:prev.estado||'', estado:o.estado, notas:'Editado desde etiqueta QR', por:usuarioNombre, registrado:fm});
     }
+    // Corrección del resguardo actual (no es un cambio de resguardatario)
+    if(o.resguardatario){
+      var k=-1;
+      for(var j=h.length-1;j>=0;j--){ if(h[j]&&h[j].accion==='Liberado') break; if(h[j]&&h[j].accion==='Asignado'){ k=j; break; } }
+      if(prev.resguardatario && k>=0){
+        h[k].nombre=o.resguardatario; h[k].area=o.area; if(o.fechaResguardo) h[k].fecha=o.fechaResguardo;
+        h.forEach(function(e){ if(e && e!==h[k] && e.accion==='Cambio de estado' && e.nombre===prev.resguardatario) e.nombre=o.resguardatario; });
+      } else if(!prev.resguardatario){
+        h.push({accion:'Asignado', nombre:o.resguardatario, area:o.area, fecha:o.fechaResguardo||fm, estado:o.estado, notas:'', por:usuarioNombre, registrado:fm});
+      }
+      prev.resguardatario=o.resguardatario; prev.area=o.area; if(o.fechaResguardo||!prev.fechaResguardo) prev.fechaResguardo=o.fechaResguardo||fm;
+    } else if(o.area){ prev.area=o.area; }
+    prev.historialResguardo=h;
     CAMPOS.forEach(function(c){ prev[c]=o[c]; });
-    if(foto) prev.tieneFoto=true;
-  }, 'Cambios guardados.', foto);
+    if(docs) prev.documentos=docs;
+    if(fotos) prev.tieneFoto=fotos.length>0;
+  }, 'Cambios guardados.', fotos);
 }
 
 // ─── Cambio de resguardatario (queda en el historial con fechas) ─────────────
@@ -494,18 +640,18 @@ function cambiarResguardo(){
   var b=bien;
   vista('<div class="card">'+encabezadoFolio()+'<h2>Cambiar resguardatario</h2>'+bloqueCodigos()+
     '<div class="resg"><div class="muted">Lo tiene actualmente</div><div class="n">'+esc(b.resguardatario||'Sin asignar')+'</div><div class="a">'+esc(b.area||'')+'</div></div>'+
-    '<label>Fecha del cambio <span class="req">*</span></label><input id="c-fecha" type="date" value="'+hoy()+'">'+
+    '<label>Fecha del cambio <span class="req">*</span></label><input id="c-fecha" type="date" value="'+fechaBaseDe(b)+'">'+
     (b.resguardatario?'<label>Motivo por el que termina su resguardo <span class="req">*</span></label><select id="c-motivo"><option value="">Selecciona…</option>'+opciones(MOTIVOS,'')+'</select>'+
       '<label>Nota (opcional)</label><input id="c-nota" placeholder="Ej. Última fecha laboral, área destino…">':'')+
     '<label>Nuevo resguardatario <span class="req">*</span></label><input id="c-nombre" list="dl-resg" placeholder="Nombre completo" oninput="autoArea(\'c-nombre\',\'c-area\')">'+datalist('dl-resg','resguardatario')+
-    '<label>Área <span class="req">*</span></label><input id="c-area" list="dl-area" value="" placeholder="Se llena sola si la persona es del equipo" oninput="this.dataset.auto=\'\'">'+datalist('dl-area','area')+
+    '<label>Área / Dirección <span class="req">*</span></label><input id="c-area" list="dl-area" value="" placeholder="Ej. Dirección de Cultura y Educación" oninput="this.dataset.auto=\'\'">'+datalist('dl-area','area')+
     '<p class="muted">El resguardo anterior no se borra: queda en el historial con sus fechas.</p>'+
     '<button class="btn pri" id="btnGuardar" onclick="guardarCambioResguardo()">Guardar cambio</button>'+
     '<button class="btn gray" onclick="decidir()">Cancelar</button><div class="err" id="ferr"></div></div>');
   pintarCodigos('cod-qr','cod-bc',92);
 }
 function guardarCambioResguardo(){
-  var f=$('c-fecha').value, n=($('c-nombre').value||'').trim(), a=($('c-area').value||'').trim();
+  var f=$('c-fecha').value, n=formatoTitulo($('c-nombre').value), a=formatoTitulo($('c-area').value);
   var mot=$('c-motivo')?$('c-motivo').value:'', nota=$('c-nota')?($('c-nota').value||'').trim():'';
   if(!f) return mostrarErr('ferr','Falta la fecha del cambio.');
   if($('c-motivo') && !mot) return mostrarErr('ferr','Selecciona el motivo por el que termina el resguardo actual.');
@@ -514,21 +660,45 @@ function guardarCambioResguardo(){
   if(n===bien.resguardatario && a===bien.area) return mostrarErr('ferr','Es la misma persona y la misma área.');
   var per=periodosResguardo(bien), act=per.length&&!per[per.length-1].hasta?per[per.length-1]:null;
   if(act && act.desde && f<act.desde) return mostrarErr('ferr','La fecha del cambio no puede ser anterior al inicio del resguardo actual ('+fechaTxt(act.desde)+').');
-  var id=bien.id;
+  var id=bien.id; fechaMov=f;
   guardarEnInventario(function(arr){
     var i=asegurarEjemplo(arr, id); if(i<0) return 'El bien ya no existe en el inventario.';
-    var p=arr[i], h=(p.historialResguardo||[]).slice();
-    if(!h.length && p.resguardatario) h.push({accion:'Asignado', nombre:p.resguardatario, area:p.area||'', fecha:p.fechaResguardo||p.fecha||'', notas:'Resguardo previo al historial', por:usuarioNombre, registrado:hoy()});
-    if(p.resguardatario) h.push({accion:'Liberado', nombre:p.resguardatario, area:p.area||'', fecha:f, motivo:mot, notas:nota, estado:p.estado||'', por:usuarioNombre, registrado:hoy()});
-    h.push({accion:'Asignado', nombre:n, area:a, fecha:f, estado:p.estado||'', notas:'', por:usuarioNombre, registrado:hoy()});
+    var p=arr[i], h=aArreglo(p.historialResguardo).slice();
+    if(!h.length && p.resguardatario) h.push({accion:'Asignado', nombre:p.resguardatario, area:p.area||'', fecha:p.fechaResguardo||p.fecha||'', notas:'Resguardo previo al historial', por:usuarioNombre, registrado:f});
+    if(p.resguardatario) h.push({accion:'Liberado', nombre:p.resguardatario, area:p.area||'', fecha:f, motivo:mot, notas:nota, estado:p.estado||'', por:usuarioNombre, registrado:f});
+    h.push({accion:'Asignado', nombre:n, area:a, fecha:f, estado:p.estado||'', notas:'', por:usuarioNombre, registrado:f});
     p.historialResguardo=h; p.resguardoAnterior=p.resguardatario||''; p.resguardatario=n; p.area=a; p.fechaResguardo=f;
   }, 'Resguardo actualizado. El anterior quedó en el historial.');
 }
 
+// ─── Reparación: liberaciones automáticas erróneas ("Baja del colaborador" con fecha
+// anterior a la asignación). Devuelve al resguardatario sin agregar fechas nuevas.
+function necesitaReparacion(b){
+  if(!b || b.resguardatario) return false;
+  var h=aArreglo(b.historialResguardo); if(h.length<2) return false;
+  var ult=h[h.length-1]; if(!ult || ult.accion!=='Liberado' || ult.notas!=='Baja del colaborador') return false;
+  for(var i=h.length-2;i>=0;i--){ if(h[i]&&h[i].accion==='Asignado'&&h[i].nombre===ult.nombre) return !!(h[i].fecha && ult.fecha && ult.fecha<h[i].fecha); }
+  return false;
+}
+function repararSiHaceFalta(){
+  if(!necesitaReparacion(bien)) return false;
+  var id=bien.id;
+  guardarEnInventario(function(arr){
+    var i=arr.findIndex(function(x){ return x && x.id===id; }); if(i<0) return 'No se encontró el bien.';
+    var p=arr[i]; if(!necesitaReparacion(p)) return;
+    var h=aArreglo(p.historialResguardo), ult=h.pop(), asig=null;
+    for(var j=h.length-1;j>=0;j--){ if(h[j]&&h[j].accion==='Asignado'&&h[j].nombre===ult.nombre){ asig=h[j]; break; } }
+    p.historialResguardo=h; p.resguardatario=ult.nombre; if(asig){ if(asig.area) p.area=asig.area; p.fechaResguardo=asig.fecha; }
+    delete p.resguardoAnterior;
+  }, 'Se corrigió el resguardo: el bien vuelve a estar asignado a quien lo recibió.');
+  return true;
+}
+
 // ─── Guardado (transacción: no pisa cambios de otras personas) ───────────────
-function guardarEnInventario(modificar, msgOk, foto, alTerminar){
+// fotos: undefined = no cambiaron; arreglo (puede ir vacío) = guardar esa lista
+function guardarEnInventario(modificar, msgOk, fotos, alTerminar){
   var btn=$('btnGuardar'); if(btn){ btn.disabled=true; btn.textContent='Guardando…'; }
-  var errorMsg=null;
+  var errorMsg=null, fm=fechaMov||hoy(), sinCambio=false;
   refHW.transaction(function(actual){
     if(actual===null && hwLista.length>0) return;
     var arr=aArreglo(actual); errorMsg = modificar(arr) || null;
@@ -536,16 +706,23 @@ function guardarEnInventario(modificar, msgOk, foto, alTerminar){
   }).then(function(res){
     if(!res.committed) throw new Error(errorMsg || 'No se pudo guardar. Intenta de nuevo.');
     var tareas=[ db.ref('proesa/_ts').set(Date.now()) ];
-    var hb = hwLista.find(function(h){ return h && (h.etiqueta===FOLIO || h.inv===FOLIO); });
+    var arr=aArreglo(res.snapshot.val());
+    hwLista=arr;
+    var hb = arr.find(function(h){ return h && (h.etiqueta===FOLIO || h.inv===FOLIO); });
     if(hb){
       var per=periodosResguardo(hb), act=per.length&&!per[per.length-1].hasta?per[per.length-1]:null;
       tareas.push(db.ref('activosPublicos/'+FOLIO).set({folio:FOLIO, desc:hb.desc||'', clasif:hb.clasif||'', marca:hb.marca||'', modelo:hb.modelo||'',
         serie:hb.serie||'', color:hb.color||'', estado:hb.estado||'', ubicacion:hb.ubicacion||'', resguardatario:hb.resguardatario||'', area:hb.area||'',
-        resguardoDesde:(act&&act.desde)||'', tieneFoto:!!(hb.tieneFoto||foto), actualizado:Date.now()}));
+        resguardoDesde:(act&&act.desde)||'', tieneFoto:!!hb.tieneFoto, actualizado:Date.now()}));
     }
-    if(foto) tareas.push(db.ref('hwfotos/'+FOLIO).set({data:foto, fecha:hoy(), por:usuarioNombre}));
+    if(fotos){
+      if(fotos.length){
+        var lista=fotos.map(function(f){ return {data:f.data, nota:(f.nota||'').trim(), fecha:f.fecha||fm, por:f.por||usuarioNombre}; });
+        tareas.push(db.ref('hwfotos/'+FOLIO).set({data:lista[0].data, fotos:lista, fecha:fm, por:usuarioNombre}));
+      } else tareas.push(db.ref('hwfotos/'+FOLIO).remove());
+    }
     return Promise.all(tareas);
-  }).then(function(){ if(alTerminar) alTerminar(); fotoNueva=null; setTimeout(function(){ decidir('✓ '+msgOk); }, 300); })
+  }).then(function(){ if(alTerminar) alTerminar(); fotosEdit=[]; docsEdit=[]; fotosCambiaron=false; docsCambiaron=false; setTimeout(function(){ decidir('✓ '+msgOk); }, 300); })
   .catch(function(e){
     if(btn){ btn.disabled=false; btn.textContent='Guardar'; }
     var m = e && e.message && e.message.indexOf('permission')>=0 ? 'Tu usuario no tiene permiso para guardar.' : (e&&e.message)||'No se pudo guardar.';
@@ -571,19 +748,17 @@ function imprimirFicha(){
         fila('Marca / modelo',[b.marca,b.modelo].filter(function(x){return x&&x!=='N/A';}).join(' · '))+fila('Color',b.color)+fila('Estado',b.estado)+
         fila('Ubicación',b.ubicacion)+fila('Fecha de ingreso',fechaTxt(b.fecha))+(b.factura?fila('No. de factura',b.factura):'')+(b.proveedor?fila('Proveedor',b.proveedor):'')+
         (b.especif?fila('Especificaciones',b.especif):'')+(b.obs?fila('Observaciones',b.obs):'')+'</table>'+
-      (fotoSrc?'<img class="pf-foto" src="'+fotoSrc+'">':'')+
+      (fotoSrc&&fotoSrc.length?'<div class="pf-fotos">'+fotoSrc.map(function(f){ return '<figure><img class="pf-foto" src="'+f.data+'">'+(f.nota?'<figcaption>'+esc(f.nota)+'</figcaption>':'')+'</figure>'; }).join('')+'</div>':'')+
       '<div class="pf-sec">Resguardo actual</div><table class="pf-tab">'+fila('Resguardatario',b.resguardatario)+fila('Área',b.area)+fila('Desde',act?fechaTxt(act.desde):'—')+'</table>'+
       '<div class="pf-sec">Historial de resguardo</div><table class="pf-tab"><tr><th>#</th><th>Resguardatario</th><th>Área</th><th>Desde</th><th>Hasta</th><th>Motivo de término</th></tr>'+histRows+'</table>'+
       '<p style="font-size:9pt;margin-top:10px">El resguardatario se compromete a hacer buen uso del bien descrito, a conservarlo en buen estado y a devolverlo cuando le sea requerido o al terminar su relación laboral con la empresa.</p>'+
       '<div class="pf-firmas"><div>Entrega<br><b>Administración y Control Interno</b></div><div>Recibe<br><b>'+esc(b.resguardatario||'')+'</b></div></div>'+
-      '<div class="pf-pie"><span>cosmos.ai · PRONOSTICO Y ESTRATEGIA S.A. DE C.V.</span><span>Activo fijo '+esc(FOLIO)+'</span><span>Impreso el '+fechaTxt(hoy())+' por '+esc(usuarioNombre)+'</span></div>';
+      '<div class="pf-pie"><span>cosmos.ai · PRONOSTICO Y ESTRATEGIA S.A. DE C.V.</span><span>Activo fijo '+esc(FOLIO)+'</span><span>Fecha: '+fechaTxt(fechaBaseDe(b))+'</span></div>';
     pintarCodigos('pf-qr','pf-bc',96);
     setTimeout(function(){ window.print(); }, 400);
   }
-  if(b.tieneFoto){
-    db.ref('hwfotos/'+FOLIO).once('value').then(function(s){ var f=s.val(); var src=f&&(f.data||f); construir(typeof src==='string'&&src.indexOf('data:image')===0?src:null); })
-      .catch(function(){ construir(null); });
-  } else construir(null);
+  if(b.tieneFoto) leerFotosGuardadas(function(l){ construir(l); });
+  else construir(null);
 }
 </script>
 </body>

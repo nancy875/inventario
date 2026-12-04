@@ -4633,8 +4633,8 @@ function _hwFichaCodigosYFoto(h, folio){
     }).catch(function(){});
     if(h.tieneFoto){
       fbRestGet('/hwfotos/'+encodeURIComponent(folio)).then(function(f){
-        var src=f&&(f.data||f); var box=document.getElementById('hwf-foto');
-        if(box && typeof src==='string' && src.indexOf('data:image')===0) box.innerHTML='<img src="'+src+'" style="max-height:220px;max-width:300px;border:1px solid #bbb;margin-top:8px">';
+        var lista=_hwListaFotos(f); var box=document.getElementById('hwf-foto');
+        if(box && lista.length) box.innerHTML='<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">'+lista.map(function(x){ return '<figure style="margin:0"><img src="'+x.data+'" style="max-height:160px;max-width:220px;border:1px solid #bbb;display:block">'+(x.nota?'<figcaption style="font-size:10px;color:#555;text-align:center">'+x.nota+'</figcaption>':'')+'</figure>'; }).join('')+'</div>';
       });
     }
   }
@@ -5406,12 +5406,71 @@ function _resgMigrarHistoriales(){
   try{ (hwData||[]).forEach(function(h){ if(_resgAsegurarHistorial(h)) c++; }); }catch(e){}
   if(c){ try{ saveAll(); }catch(e){} }
 }
+// Normaliza un nombre para compararlo: sin acentos, sin guiones, minúsculas
+function _nomNorm(n){ return String(n||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[-.]/g,' ').toLowerCase().replace(/\s+/g,' ').trim(); }
+// Búsqueda ESTRICTA de una persona del equipo cosmos.ai (para liberar bienes por baja).
+// A diferencia de buscarPersonaEquipo, NO basta con compartir una palabra:
+// "Diana Michelle Olguin Valle" NO es "Diana Jocelyn Vázquez Lamas".
+// Exige el mismo nombre, o al menos 2 palabras en común (ej. "Emilio Guerra").
+function _personaEquipoEstricta(nombre){
+  var n=_nomNorm(nombre); if(!n) return null;
+  var exacto=equipoCosmos.find(function(p){ return _nomNorm(p.nombre)===n; });
+  if(exacto) return exacto;
+  var nW=n.split(' ').filter(function(w){ return w.length>=3; });
+  var cands=equipoCosmos.filter(function(p){
+    var pW=_nomNorm(p.nombre).split(' ').filter(function(w){ return w.length>=3; });
+    return pW.filter(function(w){ return nW.indexOf(w)>=0; }).length>=2;
+  });
+  return cands.length===1 ? cands[0] : null;
+}
+function _bajaEstrictaPorNombre(nombre){
+  try{
+    var p=_personaEquipoEstricta(nombre);
+    if(!p || eqEstaActivo(p)) return null;
+    var r=eqRRHH(p.cve);
+    return r.bajas[r.bajas.length-1] || {fecha:'', categoria:''};
+  }catch(e){ return null; }
+}
+// Fecha en que la persona recibió el bien (último "Asignado" a su nombre)
+function _fechaAsignacionActual(item){
+  var h=item.historialResguardo||[], f='';
+  for(var i=h.length-1;i>=0;i--){ if(h[i] && h[i].accion==='Asignado' && _nomNorm(h[i].nombre)===_nomNorm(item.resguardatario)){ f=h[i].fecha||''; break; } }
+  return f || item.fechaResguardo || '';
+}
+// Reparación única: deshace liberaciones automáticas "Baja del colaborador" que se
+// aplicaron por error (nombre parecido a un ex-empleado, o baja anterior a la asignación).
+function _repararLiberacionesErroneas(){
+  var reparados=0;
+  (hwData||[]).concat(swData||[]).forEach(function(item){
+    if(!item || item.resguardatario) return;
+    var h=item.historialResguardo||[]; if(!h.length) return;
+    var ult=h[h.length-1];
+    if(!ult || ult.accion!=='Liberado' || ult.notas!=='Baja del colaborador') return;
+    var asig=null;
+    for(var i=h.length-2;i>=0;i--){ if(h[i] && h[i].accion==='Asignado' && _nomNorm(h[i].nombre)===_nomNorm(ult.nombre)){ asig=h[i]; break; } }
+    var fueraDeFecha = asig && asig.fecha && ult.fecha && ult.fecha < asig.fecha;
+    var noEsExEmpleado = !_bajaEstrictaPorNombre(ult.nombre);
+    if(!fueraDeFecha && !noEsExEmpleado) return;
+    h.pop();
+    item.historialResguardo=h;
+    item.resguardatario=ult.nombre;
+    if(asig && asig.fecha) item.fechaResguardo=asig.fecha;
+    delete item.resguardoAnterior;
+    reparados++;
+  });
+  if(reparados){ try{ saveAll(); }catch(e){} }
+  return reparados;
+}
 function _liberarBienesDeBajas(){
+  try{ _repararLiberacionesErroneas(); }catch(e){}
   var cambios = 0;
   function liberar(item){
     if(!item || !item.resguardatario) return;
-    var baja = (typeof eqExEmpleadoPorNombre==='function') ? eqExEmpleadoPorNombre(item.resguardatario) : null;
+    var baja = _bajaEstrictaPorNombre(item.resguardatario);
     if(!baja) return;
+    // Si el bien se le asignó DESPUÉS de su baja, no puede ser la misma persona: no se libera
+    var fAsig = _fechaAsignacionActual(item);
+    if(baja.fecha && fAsig && baja.fecha < fAsig) return;
     _resgAsegurarHistorial(item);
     if(!item.historialResguardo) item.historialResguardo = [];
     item.historialResguardo.push({accion:'Liberado', nombre:item.resguardatario, fecha:baja.fecha||_hoyISO(), estado:item.estado||'', notas:'Baja del colaborador'});
@@ -7350,15 +7409,21 @@ function saveHW(){
   saveAll();closeModal('hwModal');renderHW();renderMetrics();renderFinancialSummary();checkAlertBanner();
 }
 
+// Lista de fotos de un bien (formato nuevo con varias fotos, o el anterior de una sola)
+function _hwListaFotos(f){
+  if(f && Array.isArray(f.fotos)) return f.fotos.filter(function(x){ return x && typeof x.data==='string'; });
+  if(f && f.fotos && typeof f.fotos==='object') return Object.keys(f.fotos).map(function(k){ return f.fotos[k]; }).filter(function(x){ return x && x.data; });
+  var src=f&&(f.data||f); return (typeof src==='string' && src.indexOf('data:image')===0) ? [{data:src, nota:''}] : [];
+}
 // Foto tomada desde la etiqueta QR (se guarda aparte, en hwfotos/<folio>, fuera de /proesa para no hacer pesada la carga)
 function hwVerFotoQR(folio){
   var w = window.open('', '_blank');
   if(w) w.document.write('<p style="font-family:sans-serif">Cargando foto…</p>');
   fbRestGet('/hwfotos/'+encodeURIComponent(folio)).then(function(f){
-    var src = f && (f.data || f);
+    var lista = _hwListaFotos(f);
     if(!w) return;
-    if(typeof src==='string' && src.indexOf('data:image')===0){
-      w.document.body.innerHTML = '<img src="'+src+'" style="max-width:100%;height:auto"><p style="font-family:sans-serif">'+folio+'</p>';
+    if(lista.length){
+      w.document.body.innerHTML = '<p style="font-family:sans-serif;font-weight:bold">'+folio+' · '+lista.length+' foto(s)</p>'+lista.map(function(x){ return '<figure style="margin:0 0 16px"><img src="'+x.data+'" style="max-width:100%;height:auto;display:block">'+(x.nota?'<figcaption style="font-family:sans-serif;color:#555">'+x.nota+'</figcaption>':'')+'</figure>'; }).join('');
     } else { w.document.body.innerHTML = '<p style="font-family:sans-serif">No se encontró la foto de '+folio+'.</p>'; }
   });
 }
